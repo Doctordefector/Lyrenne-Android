@@ -1,0 +1,106 @@
+name: Release
+
+# Builds Lyrenne for Android from the android branch of Doctordefector/Lyrenne, signs it with the
+# release key (Actions secrets) and publishes it here, where Obtainium and the in-app updater look.
+#
+# Release from anywhere: push a tag matching the app version (git tag v0.3.0 && git push --tags),
+# or run this workflow by hand and pick what to build.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit of Doctordefector/Lyrenne to build
+        default: android
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      LYRENNE_ANDROID: "1"
+    steps:
+      - name: Release notes
+        uses: actions/checkout@v4
+
+      - name: Lyrenne source
+        uses: actions/checkout@v4
+        with:
+          repository: Doctordefector/Lyrenne
+          ref: ${{ inputs.ref || 'android' }}
+          path: src
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::The ANDROID_KEYSTORE_B64 and ANDROID_KEYSTORE_PASSWORD secrets are required"
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=lyrenne\nkeyPassword=%s\n' \
+            "$RUNNER_TEMP/release.jks" "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" > "$RUNNER_TEMP/signing.properties"
+
+      - name: Build and test
+        working-directory: src
+        env:
+          LYRENNE_ANDROID_SIGNING: ${{ runner.temp }}/signing.properties
+        run: |
+          chmod +x gradlew
+          ./gradlew :android:fetchGlyphSdk
+          ./gradlew :android:testDebugUnitTest :android:assembleRelease
+
+      - name: Check the signature and name the file
+        run: |
+          APK=src/android/build/outputs/apk/release/android-release.apk
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --print-certs "$APK" | tee signer.txt
+          if ! grep -q "CN=Lyrenne" signer.txt; then
+            echo "::error::The APK is not signed with the Lyrenne release key"
+            exit 1
+          fi
+          VERSION=$("$BT/aapt2" dump badging "$APK" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          cp "$APK" "Lyrenne-$VERSION.apk"
+          sha256sum "Lyrenne-$VERSION.apk" > "Lyrenne-$VERSION.apk.sha256"
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v$VERSION"
+          TARGET=""
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            if [ "$GITHUB_REF_NAME" != "$TAG" ]; then
+              echo "::error::Tag $GITHUB_REF_NAME does not match the app version $VERSION"
+              exit 1
+            fi
+          else
+            TARGET="--target $GITHUB_SHA"
+          fi
+          NOTES="notes/$TAG.md"
+          if [ ! -f "$NOTES" ]; then
+            echo "Lyrenne $VERSION" > "$RUNNER_TEMP/notes.md"
+            NOTES="$RUNNER_TEMP/notes.md"
+          fi
+          gh release create "$TAG" "Lyrenne-$VERSION.apk" "Lyrenne-$VERSION.apk.sha256" \
+            --title "Lyrenne $VERSION" --notes-file "$NOTES" $TARGET
