@@ -63,8 +63,12 @@ own zone with a quick click and release, one at a time, and a long note holds. O
 the matrix shows the cover pulsing with the beat inside a progress ring, and Lyrenne is a Glyph
 Toy too.
 
-**Landscape and big screens.** Handheld top screens, tablets and unfolded foldables get a side
-rail and a side-by-side player instead of a stretched phone layout.
+**Foldables** (Honor Magic V6 and similar). Unfolded, your music is on the left and the player on
+the right, split at the hinge. Half folded on a table, lyrics stand above the hinge and the
+controls lie below it.
+
+**Landscape and big screens.** Handheld top screens and tablets get a side rail and a side-by-side
+player instead of a stretched phone layout.
 
 ## Install
 
